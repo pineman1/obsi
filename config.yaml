@@ -1,0 +1,57 @@
+vault_path: "C:/Obsidian/Obsidian Vault_KANG"
+# 인덱싱에서 제외할 폴더 번호 (경로의 어느 단계에 있든 번호가 같으면 제외)
+exclude_folders: ["22", "41", "42", "90"]
+ollama_host: "http://localhost:11434"
+embed_model: "bge-m3"
+llm_model: "qwen2.5:7b"
+index_dir: "data/index"
+# 2단계: 청킹 / 임베딩 (글자 수 기준)
+chunk_max_chars: 1200
+chunk_min_chars: 150
+chunk_overlap: 150
+embed_batch_size: 16
+# 3단계: 검색 / 생성
+search_top_k: 6
+search_max_per_note: 2
+search_min_score: 0.0      # 0이면 필터 없음. 점수 분포를 본 뒤 조정
+use_centering: false       # true면 평균 벡터를 빼고 검색 (geometry-report 결과를 보고 결정)
+llm_temperature: 0.2
+llm_timeout: 300
+llm_num_ctx: 8192          # Ollama 기본(4096)은 청크 6개를 넣으면 잘릴 수 있음
+# 5단계: 2단계 깔때기 (LLM 채점)
+cache_dir: "data/cache"
+sieve_candidates: 50       # 1차 필터로 남길 노트 수
+sieve_context_chars: 1500  # 노트 하나를 채점할 때 LLM에 보여줄 발췌 길이
+sieve_retries: 2           # JSON 형식이 틀렸을 때 재시도 횟수
+sieve_temperature: 0.0
+sieve_seed: 0
+# 6단계: 항해 (Version 2, 목적지 항해)
+nav_max_steps: 5
+nav_w_dir: 1.0             # 나침반(접선 방향 코사인) 가중치
+nav_w_prog: 1.0            # 목표까지 각도 진전도 가중치
+nav_w_sieve: 0.5           # 2차 채점(LLM) 가중치
+nav_lambda0: 0.5           # 초반 탐험 보너스 크기 (0이면 처음부터 탐욕적)
+nav_lambda_mode: "linear"  # linear | exp | none
+nav_lambda_decay: 0.7      # exp 모드의 감쇠율
+nav_domain_level: "slot"   # 탐험 기준: slot(10/12) | top(10)
+nav_step_fraction: 1.0     # 1이면 노트로 점프, 1 미만이면 노트 방향으로 일부만 이동(slerp)
+nav_sample_temperature: 0.0  # 0이면 결정적. 0 초과면 초반엔 확률적으로 선택하고 후반엔 탐욕적으로
+nav_seed: 0
+nav_arrive_angle_deg: 15.0 # 목표까지 이 각도 이내면 도착
+nav_patience: 2            # 수렴 단계에서 진전이 없는 스텝이 연속 이만큼이면 중단
+nav_min_move_deg: 3.0      # 현재 위치에서 이 각도 이내의 노트는 방향이 불안정해 나침반 값 0
+nav_revisit_bonus: 0.5     # 탐험 보너스: 이미 가본 도메인이지만 현재와 다르면 이 값 (7단계 V1 탐험도 공유)
+# 7단계: 항해 (Version 1, 대항해 시대 — 목적지 g 없이 질문 q만으로 시작)
+nav1_explore_ratio: 0.5    # 전체 스텝 중 탐험에 쓰는 비율 (k = round(T*ratio), 최소 1)
+nav1_w_rel: 1.0            # 탐험 점수: 질문 q와의 코사인 가중치
+nav1_w_div: 1.0            # 탐험 점수: 이미 고른 노트들과의 다양성(1 - 최대 코사인) 가중치
+nav1_w_dom: 0.5            # 탐험 점수: 새 도메인 보너스 가중치
+nav1_w_sieve: 0.5          # 탐험 점수: 2차 채점(LLM) 가중치
+nav1_max_angle_deg: 78.0   # 탐험 후보 제약: q와 이 각도 이내만 대상 (대상이 없으면 상위 20%로 완화)
+nav1_goal_mix: 0.5         # 합성 목표 g* = normalize(goal_mix*q + (1-goal_mix)*m), m=탐험 노트 평균
+# 8단계: 출력 생성기 (나침반 기여도 + 핵심 키)
+key_context_chars: 1000    # 핵심 키 생성에 노트 하나당 보여줄 발췌 길이
+key_max_checked: 8         # 의미 지지 판정(LLM)을 받을 최대 문장 수
+key_max_regens: 1          # 문제 문장이 있을 때 재생성을 시도할 최대 횟수
+key_strict: false          # true면 근거 불일치/수치 불일치/인용 없음 문장을 최종 출력에서 제거
+report_dir: "data/reports" # --save로 저장할 마크다운 리포트 폴더

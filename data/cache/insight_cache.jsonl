@@ -1,0 +1,8 @@
+{"k": "e616c66d0f28bfeadb4e7abab340c494b819f1a60833f30b2dd79bfaa84fba88", "v": {"verdict": "supported", "reason": "발췌 내용은 Linear regulator와 switching regulator의 사용 조건과 노이즈 수준에 대한 정보를 제공하며, 이는 문장에서 '입력 전압과 부하 전류, 그리고 노이즈 수준에 따라 달라진다'는 주장과 일치합니다."}}
+{"k": "b41da305ab5bf8b3000e3e61c24ec703ce96b150ebb4a6cfdabc2a6435632940", "v": {"verdict": "supported", "reason": "발췌 내용에 따르면, Linear regulator(LDO)는 작은 전압 차이와 작은 부하 전류에서 효율적이고 발열이 적으며 노이즈가 낮다는 주장은 정확합니다."}}
+{"k": "a3ef4c3d9e40386fdf1c66e940e53ab86317795309f047c65f2a4dd82e6c0f0b", "v": {"verdict": "supported", "reason": "발췌 내용에 따르면, 스위칭 레귤레이터는 큰 전압 차이와 큰 부하 전류가 필요한 곳에서 효율적이고 발열이 많지만 노이즈가 높다는 내용이 포함되어 있습니다."}}
+{"k": "651eaf46797ed0d0e03bb0c6669994c442a32d9bbe45230a3507b3e3569236bb", "v": {"verdict": "supported", "reason": "발췌 내용은 각 장치의 특성(효율, 발열, 노이즈, 회로 구성, 사용 조건)이 입력 전압과 부하 전류에 따라 다르다는 점을 언급하고 있어, 문장의 주장을 뒷받침합니다."}}
+{"k": "3edec439758a2f60b79a3b1e6fec56b9f7c645868f03cc23fd24ef7ec5ef48b4", "v": {"verdict": "partial", "reason": "발췌 내용은 포르투갈어 배우기와 개인 AI 만들기, RAG와 옵시디언을 활용한 개인 지식 관리 시스템 구축이라는 항해 경로가 주어졌다는 부분과 일치하지만, 애너지 관련 및 로봇 및 피지컬 AI 관련 연구는 발췌 내용에 포함되어 있지 않습니다."}}
+{"k": "b97c8eeeba0e2e1e2d73cbf81c609fd3611be522a48323bffac66f92bb3e53bc", "v": {"verdict": "unsupported", "reason": "발췌 내용에는 개인 AI의 개발이 중요한 구성 요소로 언급되어 있지 않습니다."}}
+{"k": "5a3492106ced45476a1de5640de94dfe26dcbb96000717c0380c8e3436050db8", "v": {"verdict": "supported", "reason": "발췌 내용은 RAG와 옵시디언을 활용한 개인 지식 관리 시스템 구축과 개인 AI 개발 사이의 관련성을 언급하고 있으며, 이는 문장에서 제시된 아이디어들과 일치합니다."}}
+{"k": "26988c3a405160a77edca8f474ccc30da8e11b0c5f5d99e88d50cae48af04e7d", "v": {"verdict": "unsupported", "reason": "자료 발췌 내용은 RAG와 옵시디언을 활용한 개인 지식 관리 시스템에 대한 내용으로, 주어진 문장은 특정 언어나 연구 분야에 대한 지식 관리에 대한 내용을 다루고 있지 않기 때문에 지원되지 않습니다."}}

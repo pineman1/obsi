@@ -1,0 +1,20 @@
+vault_path: "C:/Obsidian/Obsidian Vault_KANG"
+# 인덱싱에서 제외할 폴더 번호 (경로의 어느 단계에 있든 번호가 같으면 제외)
+exclude_folders: ["22", "41", "42", "90"]
+ollama_host: "http://localhost:11434"
+embed_model: "bge-m3"
+llm_model: "qwen2.5:7b"
+index_dir: "data/index"
+# 2단계: 청킹 / 임베딩 (글자 수 기준)
+chunk_max_chars: 1200
+chunk_min_chars: 150
+chunk_overlap: 150
+embed_batch_size: 16
+# 3단계: 검색 / 생성
+search_top_k: 6
+search_max_per_note: 2
+search_min_score: 0.0      # 0이면 필터 없음. 점수 분포를 본 뒤 조정
+use_centering: true       # true면 평균 벡터를 빼고 검색 (geometry-report 결과를 보고 결정)
+llm_temperature: 0.2
+llm_timeout: 300
+llm_num_ctx: 8192          # Ollama 기본(4096)은 청크 6개를 넣으면 잘릴 수 있음
