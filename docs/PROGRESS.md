@@ -1,5 +1,65 @@
 # PROGRESS
 
+## 구조 변경 (연상 탐색으로 전환)
+
+프로젝트 방향이 "질문→정답"(RAG/2단계 깔때기/구면 항해 Version 1·2)에서 "키워드 연상 탐색"(walk → compose → report)으로 바뀌었다. 재작성 1~5단계를 거쳐 옛 구조를 완전히 교체했다. **아래 "1단계 완료" ~ "웹 화면 (초기 버전)" 섹션은 `v0-rag-navigation` 태그에서 확인할 수 있는 옛 설계 기록이며, 참고용으로만 남겨 둔다(삭제하지 않음).**
+
+### 새 파일 구조
+```
+src/dtwin/
+  vault.py, models.py, chunker.py, embedder.py, index.py, geometry.py, llm.py   (변경 없음)
+  cache.py          JsonCache, make_key (jsonl 캐시)
+  jsonutil.py       extract_json, chat_json (LLM JSON 응답 파싱 + 재시도 공용 유틸)
+  notespace.py      NoteSpace, build_note_space (노트 단위 벡터 공간)
+  search.py         Searcher (+ rank_notes, embed_text 추가)
+  config.py         Config (keywords_*, walk_*, compose_* 설정)
+  keywords.py       Keyword, KeywordStore, extract_keywords, compute_idf (노트 키워드 추출)
+  walk.py           WalkParams, run_walk, select_start_notes, select_branch_keywords, judge_round (분기 탐색)
+  compose.py        generate_sentence, check_bridges, order_sentences, compose_all (문장 생성·정렬)
+  report.py         ReportParams, render_report, save_report (마크다운 리포트)
+  cli.py            stats, index, keywords, walk, search, geometry-report
+  web/app.py, web/pipeline.py, web/static/index.html   (키워드 입력 기반 새 API/화면)
+```
+
+### 명령어
+```
+python -m dtwin.cli stats
+python -m dtwin.cli index
+python -m dtwin.cli keywords --limit 3
+python -m dtwin.cli keywords --show "노트 제목 일부"
+python -m dtwin.cli walk --in "PID,안정성" --out "새로운 제품 아이디어" --n0 2 --r 3 --depth 4 [--tree-only] [--no-order] [--save]
+python -m dtwin.cli search "질문"
+python -m dtwin.cli geometry-report
+python -m dtwin.web --open
+```
+
+### 설정 요약 (config.yaml)
+- 공용: `cache_dir`, `sieve_retries`, `sieve_temperature`, `sieve_seed`(LLM 호출 재시도/온도/시드 — 이름은 옛 sieve 시절 그대로 재사용), `report_dir`
+- 키워드 추출: `keywords_context_chars`, `keywords_min`, `keywords_max`, `keywords_max_links`
+- 탐색(walk): `walk_n0`, `walk_r`, `walk_depth`, `walk_start_pool`, `walk_candidates`, `walk_judge_weight`, `walk_link_bonus`, `walk_weights_early/mid/late`, `walk_merge_duplicate_leaves`, `walk_max_leaves`, `walk_seed`
+- 문장·정렬(compose): `compose_sentence_max_chars`, `compose_bridge_min_cos`, `compose_workers`, `compose_order_retries`
+- 옛 `nav_*`, `nav1_*`, `key_*`, `sieve_candidates`, `sieve_context_chars`는 더 이상 쓰이지 않아 제거했다. `Config(extra="ignore")`이므로 기존 config.yaml에 이 키들이 남아 있어도 에러 없이 무시된다.
+
+### 호출 수 공식 (요약)
+- **walk**: 레벨 0 판단 1회(캐시 안 함) + 라운드 t의 프런티어 노드 수 × r(라운드별 분기 키워드마다 후보 5개를 한 번에 판단). 총합 ≈ `1 + Σ (이전 라운드 노드 수) × r` (캐시 미스 기준).
+- **compose**: 잎마다 문장 생성 1회 + 계층 정렬은 그룹(형제 집합)마다 1회(그룹 수는 대략 `n_leaves / r` 정도이며 트리를 타고 루트까지 올라가며 반복).
+
+### 삭제된 파일
+- `src/dtwin/sieve.py`, `navigation.py`, `voyage.py`, `rag.py`, `insight.py`, `contribution.py`
+- `tests/test_sieve.py`, `test_navigation.py`, `test_voyage.py`, `test_rag.py`, `test_insight.py`, `test_contribution.py`
+- (제거 전 호환용으로 남겨뒀던) `tests/test_cache.py`/`test_notespace.py`의 "옛 경로 재노출 확인" 테스트 2개
+
+### 남은 파일 (src/dtwin)
+`__init__.py, cache.py, chunker.py, cli.py, compose.py, config.py, embedder.py, geometry.py, index.py, jsonutil.py, keywords.py, llm.py, models.py, notespace.py, report.py, search.py, vault.py, walk.py, web/`
+
+### 웹 API 변경
+- `POST /api/estimate`: 예상 최종 문장 수·소요 시간 계산(한도 초과 시 422)
+- `POST /api/jobs`: 새 `RunRequest`(input_keywords, output_keywords, n0, r, depth, use_judge) 기준
+- `GET /api/jobs/{id}`: status에 `cancelled` 추가
+- `POST /api/jobs/{id}/cancel`: 취소 플래그 설정(진행 중인 LLM 호출이 끝나는 대로 WalkCancelled/ComposeCancelled로 중단)
+- `POST /api/jobs/{id}/save`: 새 report.py 형식으로 저장
+- 화면: 입력/아웃풋 키워드 입력 + 옵션(n0/r/depth/LLM 판단 사용) → 예상치 실시간 표시 → 진행률 + 취소 → 요약/정렬된 문장(경로 칩, 약한 다리·폴백 배지, 그룹 구분선)/접이식 트리/경고/리포트 저장. 옛 항해/기여도/핵심 키 UI는 모두 제거.
+
 ## 1단계 완료 — 볼트 로더 & 메타데이터 파서
 
 ### 구현 파일
@@ -180,175 +240,137 @@ python -m dtwin.cli navigate "질문" --goal "원하는 답의 조건" --no-siev
 python -m dtwin.cli navigate "질문" --goal "원하는 답의 조건"                            # LLM 채점 포함
 ```
 
-## 7단계 완료 — Version 1 항해 (대항해 시대, 목적지 없이 질문만)
+## 웹 화면 (초기 버전)
+
+- 실행: `python -m dtwin.web --open` (기본 127.0.0.1:8000, 이 컴퓨터에서만 접속). 옵션 `--port`, `--config`.
+- 파일: `src/dtwin/web/{app.py, pipeline.py, __main__.py, static/index.html}`, `tests/test_web.py`. 기존 `cli.py`는 수정하지 않음.
+- `pipeline.run_pipeline`은 cli의 navigate/voyage 명령과 같은 호출을 수행하고(7~8단계 모듈은 호출 시점에 import, 결과 필드는 getattr로 방어적으로 읽음) JSON을 반환. 핵심 키 생성만 실패하면 경로·기여도는 그대로 돌려주고 `insight_error`를 담는다.
+- API: `GET /api/status`, `POST /api/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/save`, `GET /`. 작업은 단일 워커 스레드에서 순차 실행, 메모리에 최대 50개 보관.
+- 화면: 질문/모드(🧭 목적지 항해·🌊 대항해)/목표 조건/옵션 입력 → 진행 표시 → 경로 카드(기여도 막대, 클릭 시 점수 구성·차선책·옵시디언 링크) → 각도 그래프 → 기여도 표 → 결론(문장별 검증 아이콘, 인용 번호 클릭 시 출처 강조) → 출처. 모든 텍스트는 textContent로만 삽입(XSS 방지), 외부 리소스 없음.
+- 한계: 결과·작업은 서버 재시작 시 사라짐(리포트 저장 버튼으로 파일 보관), 최근 실행 목록·2D 지도·설정 비교는 아직 없음. 문장별 검증 상태는 insight 결과의 `sentences`가 있으면 그것을, 없으면 본문의 ❌ ⚠ ◐ ✅ ? 표시를 읽어 만든다.
+
+## 재작성 1/5: 부품 분리
+
+프로젝트 방향이 "질문→정답"(rag/sieve/navigation)에서 "키워드 연상 탐색"으로 바뀌면서, 새 코드(2~5단계)가 재사용할 부품만 먼저 새 파일로 옮겼다. 옛 모듈(sieve/navigation/voyage/rag/insight/contribution/report)은 아직 삭제하지 않고 그대로 동작한다(마지막 5/5에서 삭제 예정).
 
 ### 구현 파일
-- `src/dtwin/voyage.py` : `V1Params`, `explore_steps`, `synthesize_goal`, `voyage`(순수 알고리즘), `run_voyage`
-- `src/dtwin/navigation.py` : `NavParams.revisit_bonus` 추가(기본 0.5, V1과 공유), `navigate()`에 선택 인자
-  `start`/`visited_init`/`home_domain_init` 추가(기본값이면 기존 동작 완전 불변), `StepLog.rel`/`StepLog.div`,
-  `NavResult.synthesized_goal` 필드 추가
-- `src/dtwin/cli.py` : `python -m dtwin.cli voyage "질문" [--steps] [--no-sieve] [--no-cache] [--alternatives] [--explore-ratio]`
-- `config.yaml` / `src/dtwin/config.py` : `nav_revisit_bonus`, `nav1_*` 7종
-- `tests/test_voyage.py` (16개)
+- `src/dtwin/cache.py` (신규): `JsonCache`, `make_key` — sieve.py에서 그대로 옮김. `sieve.py`는 `from .cache import JsonCache, make_key`로 재노출해 기존 `from dtwin.sieve import JsonCache` 경로도 계속 동작.
+- `src/dtwin/jsonutil.py` (신규): `extract_json`(sieve.py에서 이동, sieve.py가 재노출) + 공용 `chat_json(llm, messages, parse, retry_message, max_retries=2) -> (결과, 마지막 raw, 호출 횟수)`. JSON 모드로 호출 → `parse(extract_json(raw))`가 None이 아니면 즉시 반환, 실패하면 `[... , {"assistant": raw}, {"user": retry_message}]`를 붙여 최대 `max_retries`회 재시도. 입력 `messages` 리스트는 변형하지 않는다(새 리스트 생성).
+- `src/dtwin/notespace.py` (신규): `NoteSpace`, `build_note_space` — navigation.py에서 그대로 옮김. `navigation.py`는 `from .notespace import NoteSpace, build_note_space`로 재노출.
+- `src/dtwin/search.py` (수정): 노트 단위 랭킹 추가.
+  - `NoteHit` dataclass (note_path, title, top_folder, slot_folder, score, chunk_ids, excerpt)
+  - `Searcher.rank_notes(vec, k, exclude=None, excerpt_chars=600)`: 입력 벡터는 이미 같은 공간(centering 반영)의 단위벡터. 노트 점수 = 그 노트 청크 점수의 최댓값, exclude 노트 경로 제외, 점수 내림차순(동점은 경로 사전순) 정렬, 발췌는 점수 높은 청크부터 excerpt_chars까지 이어붙임(sieve.stage1_candidates와 같은 로직을 search.py 안에 독립적으로 구현해 순환 import를 피함).
+  - `Searcher.embed_text(text)`: `embed_query`와 동일하되 같은 문자열은 인스턴스 메모리(`_embed_cache`)에 캐시.
 
-### 알고리즘
-목적지 g 없이 질문 q만으로 출발한다. 전체 스텝 T(`nav_max_steps`) 중 탐험 스텝 수
-`k = max(1, round(T * nav1_explore_ratio))`(T=1이면 k=1)를 떼어 두 단계로 나눈다.
+### 테스트 (신규)
+- `tests/test_cache.py`, `tests/test_jsonutil.py`(성공/재시도 성공/끝내 실패/재시도 메시지가 대화에 붙는지/입력 메시지 불변), `tests/test_notespace.py`, `tests/test_search.py`에 rank_notes(정렬·exclude·k=0·발췌 길이 상한·동점 규칙)와 embed_text 캐시 테스트 추가.
 
-**1) 탐험 (스텝 1..k, 위치는 q에 고정)**: 매 스텝 미방문 후보 v에 대해
-
-    score(v) = w_rel*rel(v) + w_div*div(v) + w_dom*dom(v) + w_sieve*sieve(v)
-    rel(v) = cos(v, q)                            질문과 얼마나 관련 있는가
-    div(v) = 1 - max(cos(v, w) for w in chosen)    이미 고른 노트들과 얼마나 다른가 (첫 스텝은 1.0)
-    dom(v) = 처음 가는 도메인 1.0 / 가본 도메인인데 현재와 다르면 revisit_bonus(0.5) / 같으면 0.0
-    sieve(v) = 2차 채점 종합/10 (없으면 0)
-
-- 제약: `angle(v, q) <= nav1_max_angle_deg`(기본 78°)인 후보만 대상. 하나도 없으면 그 스텝의
-  미방문 후보 전체 중 q와 가장 가까운 상위 20%(최소 1개)로 완화한다.
-- 선택: argmax(동점이면 경로 사전순). `nav_sample_temperature>0`이면 소프트맥스 샘플링(온도는
-  탐험의 **마지막 스텝**에서 0으로 감소, seed 고정) — V2와 같은 담금질 감각이지만 전체 스텝이 아니라
-  탐험 구간 안에서 어닐링한다.
-- `dom` 규칙은 V2(`navigate`)의 explore 규칙과 동일하되(홈 도메인 = 질문과 가장 가까운 후보의 도메인),
-  **독립적으로 재구현**했다(재사용 요청 시 "voyage.py에 독립 구현" 선택).
-
-**2) 합성 목표**: 탐험에서 고른 노트 벡터들의 평균을 정규화한 `m`과 질문 `q`를 섞어
-
-    g* = normalize(goal_mix*q + (1-goal_mix)*m)     (기본 goal_mix=0.5)
-
-q와 m이 정반대라 괄호 안이 영벡터가 되면 `g* = m`으로 대체한다(0으로 나누는 것을 방지).
-
-**3) 수렴 (남은 T-k 스텝)**: 마지막 탐험 지점에서 g*로 기존 `navigate()`를 재사용해 항해한다.
-이를 위해 `navigate()`에 `start`(기본 None=q), `visited_init`(기본 None=빈 집합),
-`home_domain_init`(기본 None=질문과 가장 가까운 후보의 도메인) 세 개의 선택 인자를 추가했다 —
-모두 기본값이면 6단계 동작과 100% 동일함을 `tests/test_navigation.py` 전체 통과로 확인했다.
-수렴 단계는 `lam0=0`(탐험 없음)으로 호출하고, 풀에서 탐험이 방문한 노트를 제거해 재방문을 막는다.
-
-### 설계 결정 (질문-답변으로 확정)
-- **탐험 dom 규칙은 navigation.py 함수 추출 없이 voyage.py에 독립 구현**한다(두 모듈이 완전히 분리).
-- **max_angle_deg 완화 기준은 그 스텝의 '미방문 후보 전체'** 중 q와 가까운 상위 20%(풀 전체가 아님).
-- **StepLog 호환성**: 탐험 스텝은 `dir_cos=rel`, `progress=div`로 기존 필드를 재사용해서 채우고,
-  신규 `rel`/`div` 필드에도 같은 값을 중복 저장한다(CLI/기존 소비자 호환 + 명확한 신규 접근 경로).
-- **synthesized_goal.nearest_notes**는 탐험에서 이미 방문한 노트를 제외한 나머지 풀에서 g*와
-  가장 가까운 3개를 보여준다(이미 본 노트를 또 추천하지 않기 위해).
-- **revisit_bonus**: 원래 `navigate()`에 `0.5`로 하드코딩되어 있던 값을 `NavParams.revisit_bonus`
-  (기본 0.5, `nav_revisit_bonus`)로 승격해 V1 탐험과 V2가 공유한다. 6단계 동작/테스트는 기본값이
-  같아 영향 없음.
-- 수렴 단계에서 넘겨주는 `nav_params`는 `max_steps`만 `T-k`로, `lam0`만 `0.0`으로 바꾼 사본이다
-  (나머지 가중치·arrive_angle_deg·patience 등은 V2 설정을 그대로 물려받는다).
-
-### 파라미터 기본값 (`nav1_*`, V1Params)
-| 이름 | 기본값 | 의미 |
-|---|---|---|
-| `nav1_explore_ratio` | 0.5 | 전체 스텝 중 탐험 비율 |
-| `nav1_w_rel` | 1.0 | 탐험: 질문 관련성 가중치 |
-| `nav1_w_div` | 1.0 | 탐험: 다양성 가중치 |
-| `nav1_w_dom` | 0.5 | 탐험: 새 도메인 보너스 가중치 |
-| `nav1_w_sieve` | 0.5 | 탐험: 2차 채점 가중치 |
-| `nav1_max_angle_deg` | 78.0 | 탐험 후보 제약 각도 |
-| `nav1_goal_mix` | 0.5 | 합성 목표에서 q의 비중 |
-| `nav_revisit_bonus`(공유) | 0.5 | 가본 도메인(다른 곳)으로 재방문 시 보너스 |
-
-### 로그 / 출력
-탐험 스텝은 `StepLog.rel`/`div`(+ 호환용 `dir_cos`/`progress`)를, 수렴 스텝은 기존 `dir_cos`(나침반)/
-`progress`(진전)를 그대로 쓴다. `NavResult.synthesized_goal`에 `angle_q_g_deg`(질문→g* 각도)와
-`nearest_notes`(g*에 가까운 미방문 풀 노트 3개의 (제목, 코사인))를 담는다.
+### 설계 결정
+- 옛 모듈은 새 부품을 `from .cache import ...` / `from .jsonutil import ...` / `from .notespace import ...` 형태로 다시 import해서 중복 정의를 없앴다. 공개 이름(클래스/함수 객체)은 동일하므로 `from dtwin.sieve import JsonCache`, `from dtwin.navigation import NoteSpace` 등 기존 import 경로는 변경 없이 계속 동작한다 (`is` 비교로 테스트에서 확인).
+- `rank_notes`는 `sieve.stage1_candidates`의 발췌 로직을 그대로 가져오되 search.py 내부에 두어 `search → sieve` 방향의 기존 의존 관계를 뒤집지 않았다(sieve.py가 search.py의 Searcher를 사용하므로 역방향 import는 순환 참조가 된다).
+- `chat_json`은 호출 횟수(`n_calls`)를 튜플 세 번째 값으로 반환해 테스트에서 재시도 횟수를 그대로 검증할 수 있게 했다.
 
 ### 실행
 ```
-python -m dtwin.cli voyage "내 전공 지식으로 만들 수 있는 새로운 프로젝트 아이디어는?" --no-sieve --alternatives
-python -m dtwin.cli voyage "질문" --steps 8 --explore-ratio 0.4   # 채점 포함(느림), 탐험 비율 직접 지정
+pytest
 ```
 
-## 8단계 완료 — 출력 생성기 (항해 경로 + 나침반 기여도 + 핵심 키)
+## 재작성 2/5: 노트 키워드 추출과 캐시
+
+연상 탐색에서 노트와 노트를 잇는 "다리"는 노트의 **키워드**다. "제어", "모델"처럼 흔한 주제어가 아니라 노트 본문에 실제 근거가 있는 구체적인 개념·속성·관계(지연, 안정성, 발열, 병렬 처리 등)를 LLM으로 뽑는다.
 
 ### 구현 파일
-- `src/dtwin/contribution.py` : `compute_contribution` — 위치열 q→노트1→…→노트n 을 g_ref 기준으로 채점
-- `src/dtwin/insight.py` : 핵심 키 생성(`generate_insight`) + 검증 3종(인용/수치/의미 지지) + 캐시
-- `src/dtwin/report.py` : `render_report`(마크다운 조립), `slugify`/`report_filename`/`save_report`
-- `src/dtwin/navigation.py` : `NavResult.q_vec`/`g_vec` 필드 추가(`navigate`가 채움, 기본 None이면 기존 동작 불변)
-- `src/dtwin/voyage.py` : `voyage()`가 `result.q_vec=q`, `result.g_vec=g*`(합성 목표)를 채움
-- `src/dtwin/cli.py` : `navigate`/`voyage`에 `--no-key`/`--strict`/`--no-strict`/`--save` 공통 옵션 추가,
-  `_append_contribution_and_key` 헬퍼로 기존 표 출력 뒤에 기여도 표 + 핵심 키를 이어 붙임
-- `config.yaml` / `src/dtwin/config.py` : `key_context_chars`, `key_max_checked`, `key_max_regens`,
-  `key_strict`, `report_dir`
-- `tests/test_contribution.py`(6개), `tests/test_insight.py`(11개), `tests/test_report.py`(7개)
+- `src/dtwin/keywords.py` (신규)
+  - `Keyword` dataclass: term, gloss, kind("개념"|"속성"|"링크"), idf(0~1), source("llm"|"link"|"fallback")
+  - `extract_keywords(note, llm, cache, context_chars, min_n, max_n, max_links, max_retries) -> NoteKeywords`: `chunker.clean_text`로 정제한 본문 앞 `keywords_context_chars`자를 LLM(JSON 모드, temperature 0, seed 고정)에 보내 5~8개를 요청. term 공백 정규화 후 중복 제거, 길이 제한(12자), gloss 40자 컷, 최소 개수(`keywords_min`) 미달이면 `jsonutil.chat_json`의 재시도 메시지로 재시도. 노트의 위키링크 중 최대 `keywords_max_links`개를 kind="링크"로 보강(LLM 호출과 무관하게 항상 적용, 캐시된 결과에도 적용).
+  - 폴백(`fallback_keywords`): LLM이 끝내 실패하면 헤딩 경로 + 위키링크로 키워드를 만들고 `source="fallback"`. 폴백은 캐시하지 않는다(다음 실행에서 다시 LLM을 시도).
+  - 캐시 키 = (KEYWORDS_VERSION, llm.model_name, note.content_hash) → `cache_dir/keywords_cache.jsonl`. 완전한 LLM 결과만 저장(위키링크 보강 전 상태로 저장하고, 보강은 조회 시 다시 적용).
+  - `compute_idf(all_keywords)`: 정규화한 term의 문서빈도 df로 `idf = log((N+1)/(df+1)) / log(N+1)`을 계산해 각 Keyword.idf를 제자리에서 채움. 모든 노트에 있는 키워드는 idf가 0에 가깝고, 드문 키워드는 1에 가까움.
+  - `KeywordStore`: 볼트 전체 노트의 키워드를 보관. `ensure(notes, progress, cancel)`은 캐시에 없는(아직 메모리에 없는) 노트만 추출하고 progress 콜백 `(done, total)`과 cancel 콜백을 지원해 중단 후 재실행 시 이어서 처리. `get(note_path)`는 idf가 채워진 키워드 목록, `get_or_extract(note)`는 없으면 즉석 추출(지연 추출).
+- `src/dtwin/config.py` (수정): `keywords_context_chars`(3000), `keywords_min`(3), `keywords_max`(8), `keywords_max_links`(3) 추가. 양수 검증 + `keywords_max >= keywords_min` 검증.
+- `config.yaml` (수정): 위 4개 값 추가.
+- `src/dtwin/cli.py` (수정): `keywords [--limit N] [--show "제목 일부"]` 명령 추가. `load_vault` 기준 노트를 모두(또는 `--limit`개만) 읽어 `KeywordStore.ensure`로 캐시를 채우고(rich 진행 막대) 노트 수/성공/폴백/평균 키워드 수/LLM 호출 수를 표로 출력. `--show`는 해당 노트의 키워드(term/gloss/kind/idf/source)를 표로 출력(지연 추출 가능). LLM 호출 수 집계를 위해 `OllamaChat`을 감싸는 `_CountingChat` 헬퍼를 추가.
 
-### 1) 나침반 기여도 (`contribution.py`)
-기준 목표 `g_ref`는 `navigate`면 목표 g, `voyage`면 탐험이 합성한 g*다. 이를 위해 `NavResult`에
-직렬화와 무관한 선택 필드 `q_vec`/`g_vec`(`field(repr=False, compare=False)`)을 추가했고, `navigate()`와
-`voyage()`가 끝에서 이 값을 채운다. `NavResult`는 어디서도 `asdict()`로 직렬화되지 않음을 확인해
-안전하게 numpy 배열을 담았다.
+### 테스트 (신규, 가짜 LLM만 사용·네트워크 금지)
+- `tests/test_keywords.py`: 정상 파싱/캐시 적중(LLM 호출 0회)/중복·길이·최소개수 검증 후 재시도/JSON 실패→재시도 성공/끝내 실패→폴백(캐시 안 됨, 재호출됨)/위키링크 보강과 개수 제한·중복 스킵/노트 본문 변경(content_hash)→재추출/IDF(흔한 키워드가 더 낮음, 모든 노트 포함 시 0 근처, 빈 입력 무해)/KeywordStore의 진행 콜백·취소·이어하기·get·get_or_extract.
 
-위치열은 `q → 경로의 각 StepLog.note_path가 가리키는 NoteSpace 벡터` 순서로 구성한다 — **탐험/수렴 구분 없이**
-전체 경로를 g_ref 기준으로 일괄 계산한다(탐험 단계도 "그 노트로 점프했다"고 가정, 질문 그대로의 위치열 정의를 따름).
+### 설계 결정
+- 위키링크 보강은 "사용자가 직접 만든 연상"이므로 LLM 캐시 여부와 무관하게 매번 다시 적용한다(캐시에는 LLM 결과만 저장하고, 로드 시 `_augment_with_links`를 다시 호출).
+- 폴백 키워드는 신뢰도가 낮으므로(제목/헤딩만으로 구성) 캐시하지 않아, Ollama가 나중에 복구되면 자동으로 다시 시도된다.
+- `compute_idf`는 `KeywordStore` 내부에서 새 노트가 추가될 때마다 다시 계산하지 않고 `_idf_dirty` 플래그로 지연 계산해 큰 볼트에서도 O(노트 수)로 끝난다.
+- CLI `keywords --show ""`처럼 빈 문자열을 주면 "필터 없음"으로 해석된다(파이썬 falsy 문자열 규칙과 동일하게 의도적으로 둠).
 
-    gain_i(도) = angle(이전 위치, g_ref) - angle(현재 위치, g_ref)     (양수 = 가까워짐)
-    pct_i = 100 * max(gain_i, 0) / sum_j max(gain_j, 0)                (분모가 0이면 전부 0% + no_positive_gain 플래그)
-
-`gain_i <= 0`인 스텝은 `label="우회"`로 표시하고 기여도는 0%. 추가로 `alignment = cos(노트, g_ref)`를
-"정렬도" 열로 보여준다. 합계는 부동소수 오차를 제외하면 100.0%.
-
-### 2) 핵심 키 생성 + 검증 (`insight.py`)
-경로의 각 노트에서 `build_sources`로 발췌를 만든다(`sieve.stage1_candidates`와 같은 "점수 높은 청크부터
-`key_context_chars`까지" 방식이지만, 전체 노트가 아니라 경로 노트로만 범위를 제한하고 쿼리는 문장이 아니라
-질문 벡터 q를 그대로 쓴다). 자료 번호 `[1]..[n]`은 경로 순서. 시스템 프롬프트는 `rag.py`와 같은 가드레일
-(자료만 사용, 문장마다 인용 강제, 방향/수치/인과관계를 자료 그대로, 근거 부족 시 `rag.NO_ANSWER`)에
-"첫 문장 = 한 줄 요약", "노트 간 연결 설명"을 더했다. **V1(voyage)은 목표 조건 문장이 없으므로 프롬프트에서
-통째로 생략**한다(질문만 전달).
-
-검증은 문장 단위로 3종:
-- **a) 인용 유무** — `rag.verify_citations`를 그대로 호출해 "인용 없음" 문장을 찾는다. 문장 분리도
-  `rag._SENT_SPLIT_RE`/`_BULLET_RE`/`_normalize_cites`를 재사용해 `verify_citations`의 판정과 1:1로 맞춘다.
-- **b) 수치 일치** — `[n]`을 제거한 뒤 "숫자+바로 뒤 단위/%"를 하나의 토큰으로 추출(예 "3.5V", "10%")해서
-  인용된 자료 발췌의 숫자 토큰 집합에 전부 포함되는지 검사. 한글 조사가 토큰에 섞이지 않도록 단위는
-  `[a-zA-Z]+`/`%`만 허용한다.
-- **c) 의미 지지 판정** — 인용된 발췌와 문장만 LLM(JSON 모드, temperature 0)에 보여주고
-  `{"verdict": "supported|partial|unsupported", "reason": ...}`를 받는다. 방향/조건이 반대면 unsupported로
-  판정하라고 프롬프트에 명시. 인용이 있는 문장만, 최대 `key_max_checked`(기본 8)개까지만 판정한다.
-  JSON 파싱 실패는 `sieve.py`와 같은 재시도 방식(교정 메시지 후 재호출), 끝내 실패하면 `"unchecked"`.
-  결과는 `JsonCache`(`cache_dir/insight_cache.jsonl`)에 저장하고, 키에 `모델명·문장·인용 발췌 해시·
-  INSIGHT_VERSION`을 넣어(프롬프트를 바꾸면 버전을 올려 캐시 무효화, `sieve.py`의 `CRITERIA_VERSION` 패턴과 동일)
-  재호출을 막는다.
-
-**재생성**: `unsupported` 또는 `numeric_mismatch`인 문장이 있으면(**인용 없음은 집계에서 제외**) 문제
-문장 목록을 알려주고 최대 `key_max_regens`(기본 1)회까지 다시 쓰게 한다. 재생성 결과의 문제 문장 수가
-"더 적을 때만" 채택하고, 그렇지 않으면 원래 답을 유지한다.
-
-**strict 모드**(`key_strict`, 기본 false): 최종 출력에서 `unsupported`/`numeric_mismatch`/인용 없음 문장만
-제거하고 제거된 개수를 요약에 표시한다. `partial`과 `unchecked`는 strict에서도 그대로 유지(표시만 생략,
-비strict에서는 `⚠`(인용 없음) / `❌`(불일치·수치 불일치) / `?`(미검증)를 문장 끝에 붙인다).
-
-### 3) 리포트 + CLI (`report.py`, `cli.py`)
-`render_report`는 질문/목표/모드 → 경로 한 줄(`질문 → [탐험] A → [수렴] B → 목표`, V1은 끝이 `g*`) →
-나침반 기여도 표 → 핵심 키 본문+검증 요약 → 출처 표 순으로 마크다운을 조립한다. V1이면 합성 목표
-(질문과의 각도, 방문하지 않은 노트 중 g*에 가까운 3개)도 포함한다. 경로가 비어 있으면 기여도/핵심 키
-섹션에 이유를 적고 넘어간다(에러 아님).
-
-`navigate`/`voyage` 명령에 `--no-key`(핵심 키 생략), `--strict/--no-strict`(생략하면 config의
-`key_strict`), `--save`(마크다운 저장)를 추가했다. 두 명령 모두 공통 헬퍼
-`_append_contribution_and_key()`를 호출해 **기존 표 출력은 그대로 두고 그 뒤에** 기여도 표와 핵심 키를
-이어서 출력한다(기존 명령의 기본 출력/동작 불변). 저장 파일명은
-`YYYYMMDD-HHMM_<질문 앞 20자 slug>.md`이며, 한글은 그대로 두고 OS 금지 문자(`\/:*?"<>|`와 개행)만
-밑줄로 치환한다.
-
-### 설계 결정 (질문-답변으로 확정)
-- 기여도는 탐험/수렴 구분 없이 **q→노트1→…→노트n 전체 경로**를 g_ref(V2=g, V1=g*) 기준으로 계산한다.
-- V1의 핵심 키 프롬프트는 목표 조건 항목을 통째로 생략한다(질문만).
-- `insight.py`에 `INSIGHT_VERSION` 캐시 버전 상수를 두어 `sieve.py`와 일관된 캐시 무효화 체계를 쓴다.
-- 수치 토큰은 "숫자+바로 뒤 단위/%"를 하나로 보고 정확히 일치해야 한다("3.5V" 전체 일치, 조사는 제외).
-- 재생성 채택 기준은 `unsupported + numeric_mismatch`만 합산(인용 없음은 제외)해 더 적을 때만 교체.
-- strict 모드는 `unsupported`/`numeric_mismatch`/인용 없음만 제거하고 `partial`/`unchecked`는 유지한다.
-- `NavResult.q_vec`/`g_vec`은 직렬화와 무관한 선택 필드로 추가했다(`asdict()`로 쓰이는 곳이 없음을 확인).
-
-### 완료 조건 확인 (실제 Ollama로 라이브 실행)
+### 실행
 ```
-python -m dtwin.cli navigate "LDO와 스위칭 레귤레이터는 언제 각각 쓰는 게 좋은가?" \
-    --goal "효율, 발열, 노이즈, 비용을 비교한 선택 기준" --no-sieve --save
-python -m dtwin.cli voyage "내 전공 지식으로 만들 수 있는 새로운 프로젝트 아이디어는?" --no-sieve --save
+pytest
+python -m dtwin.cli keywords --limit 3
+python -m dtwin.cli keywords --show "노트 제목 일부"
 ```
-두 명령 모두 경로 → 스텝별 표 → 나침반 기여도(합 100%) → 핵심 키(인용/검증 요약) → 출처 →
-`data/reports/`에 마크다운 저장까지 에러 없이 출력됨을 확인했다. CLI 자체의 `CliRunner` 자동화 테스트는
-추가하지 않았다 — `navigate`/`voyage`가 실제 `config.yaml`의 인덱스·Ollama를 필요로 해 기존 테스트
-관례(단위 함수 테스트, CLI는 직접 실행 검증)와 맞지 않다고 판단했고, 대신 `contribution`/`insight`/`report`
-단위 테스트로 로직을 충분히 커버했다.
+
+## 재작성 3/5: 키워드 연상 분기 탐색 (walk)
+
+입력 키워드(1~5개)에서 출발해, 매 라운드 현재 노트의 키워드를 "다리" 삼아 r개씩 가지를 쳐서 깊이 n까지 확장하는 분기 트리를 만든다. 최종 잎(leaf) 수의 상한은 `N0 * r^n`(기본 2*3^4=162). 레벨 0 = 시작 노트 N0개, 레벨 1..n = 노트마다 r개 자식. 경로 길이 = n+1개 노트.
+
+### 알고리즘
+1. **단계별 가중치**: 라운드 t=1..n에 대해 u=(t-1)/(n-1)(n=1이면 u=1)로 앵커 [입력, 노트키워드, 아웃풋] early=[0.7,0.3,0.0](u=0) → mid=[0.45,0.45,0.10](u=0.5) → late=[0.10,0.30,0.60](u=1)를 구간별 선형 보간 후 합이 1이 되게 정규화(`round_weights`). 레벨 0(시작 노트 선택)은 입력 키워드만(가중치 [1,0,0], `select_start_notes`는 e_in만 사용).
+2. **레벨 0**: `searcher.rank_notes(e_in, walk_start_pool)`로 후보 10개를 뽑고, LLM이 한 번의 호출로 "입력 키워드 부합도"를 0~10 채점(`select_start_notes`, 매번 항상 수행·캐시 없음). 최종 점수 = `judge_weight*LLM/10 + (1-judge_weight)*임베딩(후보 안 min-max)`. 점수 순으로 N0개를 고르되 같은 도메인(top/slot)이 겹치면 건너뛰고(1차), 부족하면 겹침 허용(2차).
+3. **라운드 t(노트 X 확장)**:
+   - `select_branch_keywords`: X의 키워드(`KeywordStore.get_or_extract`)에서 점수 = `idf + 0.5*cos(e_kw, g_t) + (kind=="링크"면 walk_link_bonus)`(g_t = normalize(w_in*e_in + w_out*e_out), 둘 다 0이면 생략) 순으로 탐욕적으로 r개를 고르되 이미 고른 키워드와 cos>0.85면 건너뜀(다양성). 키워드가 r개보다 적으면 경고와 함께 그만큼만 분기.
+   - 분기 키워드 k마다 질의 `q = normalize(w_in*e_in + w_note*e_k + w_out*e_out)`로 `rank_notes(q, walk_candidates, exclude=경로의 노트+이번 확장에서 이미 뽑힌 형제)`.
+   - `judge_round`: 현재 노트 발췌 + 분기 키워드 + 후보 5개(번호 매김) + 이번 라운드 초점을 말로 풀어 한 번의 호출로 `{"scores":{...},"bridge":"..."}`를 받는다(`jsonutil.chat_json`으로 재시도). 최종 점수 = `judge_weight*LLM/10 + (1-judge_weight)*임베딩(후보 안 min-max)`. 최고점 노트를 자식으로, 간선(분기 키워드/bridge 문장/judge_score/embed_score)을 저장.
+   - JSON이 끝내 실패하면 임베딩 점수만으로 선택하고 `judge_failed=True`(캐시 안 함). 후보가 하나도 없으면 `DeadEnd`로 기록(leaf 취급 안 함).
+4. **캐시**(`cache_dir/walk_cache.jsonl`): 키=(WALK_VERSION, 모델명, 현재 노트 content_hash, 분기 키워드, 후보 노트 경로·해시 목록, 라운드 가중치(소수 둘째 자리), 입력/아웃풋 키워드). 완전한 결과만 저장. **레벨 0 판단은 스펙상 매번 수행하므로 캐시하지 않는다.**
+
+### 호출 수 공식
+라운드 t에서 프런티어 노드 수를 `k`라 하면, 그 라운드의 LLM 호출 수는 최대 `k * r`(노드마다 분기 키워드 r개, 각각 후보 5개를 한 번의 호출로 판단). 레벨 0은 1회(항상 수행). 총 호출 수 ≈ `1 + Σ_{t=1}^{n} (이전 라운드 노드 수) * r` (캐시 미스 기준).
+
+### 구현 파일
+- `src/dtwin/walk.py` (신규): `WalkParams`(n0, r, depth, start_pool, candidates, judge_weight, link_bonus, weights_early/mid/late, merge_duplicate_leaves, max_leaves, seed — `n0*r^depth > max_leaves`면 생성 시 ValueError), `round_weights`, `Node`/`DeadEnd`/`WalkStats`/`WalkResult`(roots, nodes, leaves, dead_ends, stats, warnings, merged_leaves, `path_to`), `WalkCancelled`, `select_start_notes`, `select_branch_keywords`, `judge_round`, `run_walk`(progress(stage, done, total) 콜백 + `threading.Event` 취소 지원).
+- `src/dtwin/config.py`/`config.yaml` (수정): `walk_n0`(2), `walk_r`(3), `walk_depth`(4), `walk_start_pool`(10), `walk_candidates`(5), `walk_judge_weight`(0.6), `walk_link_bonus`(0.15), `walk_weights_early/mid/late`, `walk_merge_duplicate_leaves`(false), `walk_max_leaves`(300), `walk_seed`(0) + 범위/앵커 길이/합 검증.
+- `src/dtwin/cli.py` (수정): `walk --in "키워드1,키워드2" --out "..." [--n0 --r --depth] [--tree-only]` 추가. 트리를 들여쓰기로 출력(`└─(키워드)→ 노트 제목 [판단/임베딩 점수]`), 끝에 잎 개수·dead-end·LLM 호출/캐시 적중/폴백·소요 시간·경고. `--tree-only`는 이번 단계에서는 사실상 항상 참(문장 생성은 4/5에서 추가).
+
+### 테스트 (신규, 가짜 LLM/HashEmbedder, 합성 볼트)
+- `tests/test_walk.py`(22개): 라운드별 가중치 보간(앵커 값, 합=1, n=1/n=2 경계), 파라미터 검증(max_leaves 초과 ValueError), min-max/combine 유틸, 레벨 0 선택(개수·LLM 1회 호출·도메인 분산·LLM 없이도 동작), 분기 키워드 선택(idf 우선순위·다양성으로 유사 벡터 건너뜀·링크 보너스·키워드 부족 시 축소), 전체 트리(N0*r^n 정확한 크기, 경로 내 재방문 없음, 형제 자식 모두 다름, 키워드 부족 경고, 후보 소진 시 dead-end 기록), 캐시(두 번째 실행에서 라운드 판단 호출 0, 레벨0만 재호출, 같은 입력→같은 트리), judge_round가 임베딩 순위를 뒤집을 수 있음, JSON 실패 시 임베딩 폴백+judge_failed, 취소(WalkCancelled), merge_duplicate_leaves.
+
+### 설계 결정
+- 레벨 0은 스펙에 "LLM 판단(매번 항상 수행)"이라고 명시되어 캐시하지 않는다. 반면 라운드 판단은 캐시 키에 노트/키워드/후보/가중치/입출력 키워드를 모두 포함해 같은 조건이면 재호출하지 않는다.
+- `_current_note_excerpt`는 인덱스에 있는 그 노트의 청크를 직접 모아 만들어, `rank_notes`를 "자기 자신 검색" 용도로 억지로 쓰지 않도록 했다(더 안정적이고 명확함).
+- `select_branch_keywords`/`judge_round`는 각각 단위 테스트가 가능하도록 `run_walk`에서 분리된 순수 함수로 두었다.
+- 가중치 보간은 0~0.5 구간은 early→mid, 0.5~1 구간은 mid→late로 선형 보간한 뒤 합이 1이 되도록 재정규화한다(모든 두 라운드 이상 설정에서 가중치 합은 항상 1).
+
+### 실행
+```
+pytest
+python -m dtwin.cli walk --in "PID,안정성" --out "새로운 제품 아이디어" --n0 1 --r 2 --depth 2 --tree-only
+```
+
+## 재작성 4/5: 잎마다 문장 생성, 다리 확인, 계층 정렬, 새 리포트
+
+탐색(walk)이 끝난 각 잎(경로: 노트0 -키워드1→ 노트1 -...→ 노트n)마다 창의적인 문장 하나를 만들고, 전체 문장을 트리 구조를 따라 "말이 되는 순서"로 정렬한다. 정답 검증이 아니라 연상의 질을 보는 것이므로 사실 검증으로 문장을 버리지 않는다(라벨만 붙인다).
+
+### 구현 파일
+- `src/dtwin/compose.py` (신규)
+  - `generate_sentence(leaf_path, input_keywords, output_keywords, llm, cache, searcher, notes_by_path, max_chars, max_retries) -> ComposedSentence`: 경로의 각 노트(제목+대표 발췌 300자)와 각 간선의 다리(키워드, bridge 문장)를 프롬프트에 넣어 한국어 1~2문장(최대 `compose_sentence_max_chars`)을 요청. `jsonutil.chat_json`으로 재시도, 끝내 실패하면 경로의 다리를 이은 기계적 문장(`_fallback_sentence`)으로 대체(`fallback=True`, 캐시 안 함). 캐시 키 = (COMPOSE_VERSION, 모델명, 경로 노트 해시들, 다리 키워드들, 입력/아웃풋 키워드) → `cache_dir/compose_cache.jsonl`.
+  - `check_bridges(leaf_path, searcher, notes_by_path, min_cos)`: 각 간선의 다리 term이 부모 노트 본문에 포함되거나(정규화 부분 문자열) 자식 노트 최근접 청크와 e_kw의 코사인이 `compose_bridge_min_cos`(기본 0.35) 이상이면 "확인됨", 아니면 "약함" — **라벨만 붙이고 문장은 버리지 않는다**. `reflect_count`로 문장에 경로 키워드가 몇 개 등장하는지(경로 반영도) 계산.
+  - `order_sentences(tree, sentences, llm, cache, max_retries) -> OrderGroup`: 트리를 따라 아래에서 위로 — (a) 같은 부모의 잎 문장들을 LLM이 "말이 되는 순서"로 정렬(`{"order":[...]}`), (b) 한 레벨 위에서는 형제 그룹들을 그룹 요약(정렬된 그룹의 첫 문장+마지막 문장)으로 비교해 정렬, (c) 루트까지 반복(루트 N0개도 정렬). `order`가 입력 번호의 완전한 순열이 아니면(누락/중복/범위 밖) 재시도 후 원래 순서를 유지하고 `ordering_fallback=True`로 표시 — **문장을 수정·삭제하지 않는다**. `flatten_order`로 최종 leaf_id 순서를 평탄화.
+  - `compose_all(walk_result, searcher, notes_by_path, llm, sentence_cache, order_cache, input_keywords, output_keywords, ...)`: 문장 생성 → 다리 확인 → 정렬까지 한 번에 수행. `progress(stage, done, total)`/`threading.Event` 취소(`ComposeCancelled`) 지원. 기본은 순차 실행, `compose_workers>1`이면 `ThreadPoolExecutor`로 잎마다 문장 생성을 병렬화(LLM 호출 집계는 스레드 안전한 `_CountingChat`으로 수행 — Ollama 쪽에서 `OLLAMA_NUM_PARALLEL` 등을 늘려야 실제로 동시 처리된다).
+- `src/dtwin/report.py` (재작성, 옛 파일 덮어씀): `ReportParams`(input_keywords, output_keywords, walk_params), `render_report(params, walk_result, composed) -> str`(마크다운: 입력/아웃풋 키워드, 설정(N0/r/depth/judge_weight), 정렬된 문장 목록(번호, 문장, 경로 한 줄 "A —(키워드)→ B —(키워드)→ C", 약한 다리/폴백 표시, 그룹 경계 구분선), 트리(들여쓰기), 통계+경고). `slugify`/`report_filename`/`save_report`는 입력 키워드 리스트 기반으로 `YYYYMMDD-HHMM_<입력 키워드 앞 20자>.md` 파일명을 만든다.
+- `src/dtwin/config.py`/`config.yaml` (수정): `compose_sentence_max_chars`(140), `compose_bridge_min_cos`(0.35), `compose_workers`(1), `compose_order_retries`(2) + 검증.
+- `src/dtwin/cli.py` (수정): `walk` 명령 확장 — 기본은 트리→문장 생성→정렬→출력까지 한 번에 수행. `--tree-only`(문장 생성 생략), `--no-order`(정렬 생략, 원래 순서 사용), `--save`(리포트 저장) 옵션 추가. 출력은 정렬된 문장을 번호와 함께 보여주고 각 문장 아래에 경로 한 줄, 끝에 탐색/문장·정렬 각각의 LLM 호출·캐시 적중·폴백 통계. 기존 navigate/voyage 명령의 `--save`는 report.py가 교체되면서 더 이상 지원하지 않음을 안내(두 명령은 5/5에서 제거 예정).
+
+### 테스트 (신규, 가짜 LLM만 사용)
+- `tests/test_compose.py`(19개): 문장 생성(정상/JSON 실패 후 재시도 성공/LLM 없음 폴백/JSON 끝내 실패 폴백/길이 제한/캐시 적중 0회 호출), 다리 확인(본문 포함→확인됨, 임계값 높여 약함 유도), 경로 반영도 계산, 계층 정렬(유효한 순열 적용 후 멀티셋 동일, 그룹 수와 호출 수 일치(r=2,n=2 트리에서 3회), 잘못된 순열→원래 순서 유지, LLM 없음, 캐시 적중 0회, 단일 그룹은 호출 없음), `compose_all` end-to-end(문장·다리·정렬 통합, 진행 콜백, 취소(ComposeCancelled), 병렬 workers=2와 순차 workers=1 결과 동일), 소규모 end-to-end(walk→compose→report).
+- `tests/test_report.py` (전면 교체, 새 API): 리포트에 키워드/설정/문장/경로/트리/통계/경고가 모두 포함되는지, 폴백·약한 다리 라벨 표시, 잎이 없어도 렌더링됨, 파일명 규칙과 한글 slug.
+
+### 설계 결정
+- `generate_sentence`/`order_sentences`는 각각 순수 함수로 독립 테스트 가능하게 하고, `compose_all`이 이를 조합해 진행률·취소·통계를 관리한다(walk.py의 설계와 동일한 패턴).
+- 레벨 0(walk) LLM 판단이 매번 수행되는 것과 달리, compose의 정렬 호출은 그룹별로 캐시한다(같은 문장 집합·모델이면 재호출 없음).
+- 다리 확인은 "확인됨/약함" 라벨만 남기고 문장을 절대 삭제하지 않는다 — 이 프로젝트는 정답 검증이 아니라 연상의 질을 보는 것이기 때문.
+- `order_sentences`는 트리의 `parent_id` 체인을 직접 타고 올라가며 그룹을 재구성하므로 N0/r/depth 조합과 무관하게 동작한다(단일 루트, 여러 루트, depth=1 등 모두 동일 로직).
+
+### 실행
+```
+pytest
+python -m dtwin.cli walk --in "PID,안정성" --out "새로운 제품 아이디어" --n0 1 --r 2 --depth 2 --save
+```
 

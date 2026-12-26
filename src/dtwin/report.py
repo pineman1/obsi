@@ -1,121 +1,139 @@
-"""8단계: 리포트(마크다운) 조립 — 항해 경로 + 나침반 기여도 + 핵심 키 + 출처."""
+"""재작성 4/5: 연상 탐색 리포트(마크다운) 조립 — 입력/출력 키워드 + 설정 + 정렬된 문장 + 트리 + 통계.
+
+옛 report.py(항해 경로 + 나침반 기여도 + 핵심 키)를 새 파이프라인(walk -> compose)에 맞춰 다시 작성했다.
+"""
 from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from .contribution import ContributionResult
-from .insight import InsightResult
-from .navigation import STOP_REASONS_KO, NavResult
+from .compose import ComposeResult, LeafResult
+from .walk import Node, WalkParams, WalkResult
 
 _FORBIDDEN_CHARS_RE = re.compile(r'[\\/:*?"<>|\r\n]')
 
 
-def _route_line(result: NavResult, start_label: str, end_label: str) -> str:
-    parts = [start_label] + [f"[{s.phase}] {s.title}" for s in result.steps] + [end_label]
-    return " → ".join(parts)
+@dataclass
+class ReportParams:
+    input_keywords: list[str]
+    output_keywords: list[str]
+    walk_params: WalkParams = field(default_factory=WalkParams)
 
 
-def _contribution_table(contrib: ContributionResult) -> list[str]:
-    if not contrib.rows:
-        return ["_경로가 비어 있어 기여도를 계산할 수 없습니다._"]
-    lines = ["| 노트 | 유형 | 이득(°) | 기여도(%) | 정렬도 |", "|---|---|---:|---:|---:|"]
-    for r in contrib.rows:
-        gain_cell = f"{r.gain_deg:+.1f}" + (f" ({r.label})" if r.label else "")
-        lines.append(f"| {r.title} | {r.phase} | {gain_cell} | {r.pct:.1f} | {r.alignment:+.2f} |")
-    if contrib.no_positive_gain:
-        lines.append("\n> ⚠ 목표에 가까워진 스텝이 없습니다 (모든 이득이 0 이하).")
+def _path_line(path: list[Node]) -> str:
+    parts = [path[0].title]
+    for node in path[1:]:
+        kw = node.bridge_term or "?"
+        parts.append(f"—({kw})→")
+        parts.append(node.title)
+    return " ".join(parts)
+
+
+def _leaf_badges(leaf: LeafResult) -> str:
+    badges = []
+    if leaf.sentence.fallback:
+        badges.append("폴백")
+    if leaf.weak_bridges:
+        badges.append(f"약한 다리 {leaf.weak_bridges}개")
+    return f" _({', '.join(badges)})_" if badges else ""
+
+
+def _render_sentences(composed: ComposeResult) -> list[str]:
+    lines = ["## 정렬된 문장", ""]
+    prev_group_path: Optional[tuple] = None
+    for rank, leaf_id in enumerate(composed.ordered_leaf_ids, 1):
+        leaf = composed.leaves[leaf_id]
+        group_path = tuple(n.parent_id for n in leaf.path[:-1])
+        if prev_group_path is not None and group_path != prev_group_path:
+            lines.append("---")
+        prev_group_path = group_path
+        lines.append(f"{rank}. {leaf.sentence.text}{_leaf_badges(leaf)}")
+        lines.append(f"   경로: {_path_line(leaf.path)}")
+        lines.append("")
     return lines
 
 
-def render_report(
-    question: str,
-    result: NavResult,
-    contrib: ContributionResult,
-    insight: Optional[InsightResult],
-    mode: str,                       # "V1" | "V2"
-    goal: Optional[str] = None,
-) -> str:
-    """항해 결과를 마크다운 리포트로 조립한다. insight가 None이면 핵심 키 섹션을 생략한다."""
-    lines: list[str] = [f"# 항해 리포트 ({mode})", ""]
-    lines.append(f"- **질문**: {question}")
-    if goal:
-        lines.append(f"- **목표 조건**: {goal}")
-    lines.append(f"- **모드**: {mode}")
-    lines.append(f"- **중단 사유**: {STOP_REASONS_KO.get(result.stop_reason, result.stop_reason)}")
-    lines.append("")
+def _render_tree(result: WalkResult) -> list[str]:
+    lines = ["## 트리", ""]
 
-    lines.append("## 항해 경로")
-    end_label = "g*" if mode == "V1" else "목표"
-    if result.steps:
-        lines.append(_route_line(result, "질문", end_label))
-    else:
-        lines.append("_이동한 노트가 없습니다._")
-    lines.append("")
+    def recurse(node_id: int, depth: int) -> None:
+        node = result.nodes[node_id]
+        indent = "  " * depth
+        if node.parent_id is None:
+            lines.append(f"{indent}- {node.title}")
+        else:
+            judge = f"{node.judge_score:.1f}" if node.judge_score is not None else "-"
+            lines.append(
+                f"{indent}- └─({node.bridge_term})→ {node.title} "
+                f"[판단 {judge}/임베딩 {node.embed_score:.2f}]"
+            )
+        for cid in node.children_ids:
+            recurse(cid, depth + 1)
 
-    if mode == "V1" and result.synthesized_goal:
-        sg = result.synthesized_goal
-        lines.append("## 합성 목표 (g*)")
-        lines.append(f"- 질문과의 각도: {sg['angle_q_g_deg']:.1f}°")
-        if sg.get("nearest_notes"):
-            near = ", ".join(f"{n} ({c:.2f})" for n, c in sg["nearest_notes"])
-            lines.append(f"- g*에 가까운(아직 방문하지 않은) 노트: {near}")
+    for root_id in result.roots:
+        recurse(root_id, 0)
+    lines.append("")
+    return lines
+
+
+def _render_stats(result: WalkResult, composed: ComposeResult) -> list[str]:
+    lines = ["## 통계", ""]
+    lines.append(f"- 잎 개수: {len(result.leaves)}")
+    lines.append(f"- dead-end: {len(result.dead_ends)}")
+    lines.append(
+        f"- 탐색 LLM 호출 {result.stats.llm_calls} / 캐시 적중 {result.stats.cache_hits} / "
+        f"폴백 {result.stats.fallbacks}"
+    )
+    lines.append(
+        f"- 문장·정렬 LLM 호출 {composed.stats.llm_calls} / 캐시 적중 {composed.stats.cache_hits} / "
+        f"폴백 {composed.stats.fallbacks}"
+    )
+    if result.warnings:
         lines.append("")
+        lines.append("### 경고")
+        for w in result.warnings:
+            lines.append(f"- {w}")
+    return lines
 
-    lines.append("## 나침반 기여도")
-    lines.extend(_contribution_table(contrib))
+
+def render_report(params: ReportParams, walk_result: WalkResult, composed: ComposeResult) -> str:
+    """연상 탐색 결과를 마크다운 리포트로 조립한다."""
+    p = params.walk_params
+    lines: list[str] = ["# 연상 탐색 리포트", ""]
+    lines.append(f"- **입력 키워드**: {', '.join(params.input_keywords)}")
+    lines.append(f"- **아웃풋 키워드**: {', '.join(params.output_keywords)}")
+    lines.append(f"- **설정**: N0={p.n0}, r={p.r}, depth={p.depth}, judge_weight={p.judge_weight}")
     lines.append("")
 
-    lines.append("## 핵심 키")
-    if insight is None:
-        lines.append("_핵심 키를 생성하지 않았습니다 (--no-key)._")
-    elif not result.steps:
-        lines.append("_경로가 비어 있어 핵심 키를 생성할 수 없습니다._")
-    elif insight.refused:
-        lines.append(insight.text or "_근거가 부족해 핵심 키를 생성하지 못했습니다._")
-    else:
-        lines.append(insight.text)
-        s = insight.summary
-        lines.append("")
-        lines.append(
-            f"> 검증: 전체 {s.n_sentences}문장 중 지지 {s.supported} / 부분지지 {s.partial} / "
-            f"불일치 {s.unsupported} / 미검증 {s.unchecked} / 인용누락 {s.uncited}"
-            + (f" / 제거됨 {s.removed}" if s.removed else "")
-        )
-    lines.append("")
-
-    lines.append("## 출처")
-    sources = insight.sources if insight else []
-    if sources:
-        lines.append("| 번호 | 제목 | 경로 |")
-        lines.append("|---:|---|---|")
-        for s in sources:
-            lines.append(f"| {s.index} | {s.title} | {s.note_path} |")
-    else:
-        lines.append("_출처가 없습니다._")
+    lines.extend(_render_sentences(composed))
+    lines.extend(_render_tree(walk_result))
+    lines.extend(_render_stats(walk_result, composed))
 
     return "\n".join(lines) + "\n"
 
 
-def slugify(question: str, max_len: int = 20) -> str:
-    """파일명에 쓸 수 있도록 질문 앞부분을 다듬는다. 한글은 그대로 두고 OS 금지 문자만 치환한다."""
-    q = unicodedata.normalize("NFC", question.strip())[:max_len]
-    q = _FORBIDDEN_CHARS_RE.sub("_", q)
-    q = re.sub(r"\s+", " ", q).strip().strip(".")
-    return q or "질문"
+def slugify(text: str, max_len: int = 20) -> str:
+    """파일명에 쓸 수 있도록 앞부분을 다듬는다. 한글은 그대로 두고 OS 금지 문자만 치환한다."""
+    s = unicodedata.normalize("NFC", text.strip())[:max_len]
+    s = _FORBIDDEN_CHARS_RE.sub("_", s)
+    s = re.sub(r"\s+", " ", s).strip().strip(".")
+    return s or "키워드"
 
 
-def report_filename(question: str, now: Optional[datetime] = None) -> str:
+def report_filename(input_keywords: list[str], now: Optional[datetime] = None) -> str:
     now = now or datetime.now()
-    return f"{now.strftime('%Y%m%d-%H%M')}_{slugify(question)}.md"
+    return f"{now.strftime('%Y%m%d-%H%M')}_{slugify(', '.join(input_keywords))}.md"
 
 
-def save_report(text: str, question: str, report_dir: Path, now: Optional[datetime] = None) -> Path:
+def save_report(
+    text: str, input_keywords: list[str], report_dir: Path, now: Optional[datetime] = None
+) -> Path:
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
-    path = report_dir / report_filename(question, now)
+    path = report_dir / report_filename(input_keywords, now)
     path.write_text(text, encoding="utf-8")
     return path

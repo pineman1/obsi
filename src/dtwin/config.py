@@ -33,56 +33,110 @@ class Config(BaseModel):
     llm_temperature: float = 0.2
     llm_timeout: float = 300.0
     llm_num_ctx: int = 8192
-    # 5단계: 2단계 깔때기
+    # LLM 호출 공용 설정 (옛 5단계 sieve에서 쓰던 이름을 그대로 재사용: 재시도/temperature/seed)
     cache_dir: Path = Path("data/cache")
-    sieve_candidates: int = 50
-    sieve_context_chars: int = 1500
     sieve_retries: int = 2
     sieve_temperature: float = 0.0
     sieve_seed: int = 0
-    # 6단계: 항해 (Version 2)
-    nav_max_steps: int = 5
-    nav_w_dir: float = 1.0
-    nav_w_prog: float = 1.0
-    nav_w_sieve: float = 0.5
-    nav_lambda0: float = 0.5
-    nav_lambda_mode: str = "linear"
-    nav_lambda_decay: float = 0.7
-    nav_domain_level: str = "slot"
-    nav_step_fraction: float = 1.0
-    nav_sample_temperature: float = 0.0
-    nav_seed: int = 0
-    nav_arrive_angle_deg: float = 15.0
-    nav_patience: int = 2
-    nav_min_move_deg: float = 3.0
-    nav_revisit_bonus: float = 0.5
-    # 7단계: 항해 (Version 1, 대항해 시대 — 목적지 없이 질문만)
-    nav1_explore_ratio: float = 0.5
-    nav1_w_rel: float = 1.0
-    nav1_w_div: float = 1.0
-    nav1_w_dom: float = 0.5
-    nav1_w_sieve: float = 0.5
-    nav1_max_angle_deg: float = 78.0
-    nav1_goal_mix: float = 0.5
-    # 8단계: 출력 생성기 (나침반 기여도 + 핵심 키)
-    key_context_chars: int = 1000
-    key_max_checked: int = 8
-    key_max_regens: int = 1
-    key_strict: bool = False
     report_dir: Path = Path("data/reports")
+    # 재작성 2/5: 노트 키워드 추출
+    keywords_context_chars: int = 3000
+    keywords_min: int = 3
+    keywords_max: int = 8
+    keywords_max_links: int = 3
+    # 재작성 3/5: 키워드 연상 분기 탐색 (walk)
+    walk_n0: int = 2
+    walk_r: int = 3
+    walk_depth: int = 4
+    walk_start_pool: int = 10
+    walk_candidates: int = 5
+    walk_judge_weight: float = 0.6
+    walk_link_bonus: float = 0.15
+    walk_weights_early: list[float] = [0.7, 0.3, 0.0]
+    walk_weights_mid: list[float] = [0.45, 0.45, 0.10]
+    walk_weights_late: list[float] = [0.10, 0.30, 0.60]
+    walk_merge_duplicate_leaves: bool = False
+    walk_max_leaves: int = 300
+    walk_seed: int = 0
+    # 재작성 4/5: 문장 생성·다리 확인·계층 정렬
+    compose_sentence_max_chars: int = 140
+    compose_bridge_min_cos: float = 0.35
+    compose_workers: int = 1
+    compose_order_retries: int = 2
 
-    @field_validator("key_context_chars", "key_max_checked")
+    @field_validator("compose_sentence_max_chars", "compose_workers")
+    @classmethod
+    def _compose_positive_int(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("compose_sentence_max_chars/compose_workers는 1 이상이어야 합니다.")
+        return v
+
+    @field_validator("compose_order_retries")
+    @classmethod
+    def _compose_non_negative_int(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("compose_order_retries는 0 이상이어야 합니다.")
+        return v
+
+    @field_validator("compose_bridge_min_cos")
+    @classmethod
+    def _compose_bridge_min_cos_range(cls, v: float) -> float:
+        if not -1.0 <= v <= 1.0:
+            raise ValueError("compose_bridge_min_cos는 -1~1 범위여야 합니다.")
+        return v
+
+    @field_validator("walk_n0", "walk_r", "walk_depth", "walk_start_pool", "walk_candidates", "walk_max_leaves")
+    @classmethod
+    def _walk_positive_int(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("walk_n0/walk_r/walk_depth/walk_start_pool/walk_candidates/walk_max_leaves는 1 이상이어야 합니다.")
+        return v
+
+    @field_validator("walk_judge_weight")
+    @classmethod
+    def _walk_judge_weight_range(cls, v: float) -> float:
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("walk_judge_weight는 0~1 범위여야 합니다.")
+        return v
+
+    @field_validator("walk_link_bonus")
+    @classmethod
+    def _walk_link_bonus_range(cls, v: float) -> float:
+        if v < 0.0:
+            raise ValueError("walk_link_bonus는 0 이상이어야 합니다.")
+        return v
+
+    @field_validator("walk_weights_early", "walk_weights_mid", "walk_weights_late")
+    @classmethod
+    def _walk_weights_anchor(cls, v: list[float]) -> list[float]:
+        if len(v) != 3:
+            raise ValueError("walk_weights_* 는 [입력, 노트키워드, 아웃풋] 길이 3의 리스트여야 합니다.")
+        if any(x < 0 for x in v):
+            raise ValueError("walk_weights_* 의 값은 0 이상이어야 합니다.")
+        if sum(v) <= 0:
+            raise ValueError("walk_weights_* 의 합은 0보다 커야 합니다.")
+        return v
+
+    @field_validator("keywords_context_chars", "keywords_min", "keywords_max")
     @classmethod
     def _positive_int(cls, v: int) -> int:
         if v <= 0:
-            raise ValueError("key_context_chars/key_max_checked는 1 이상이어야 합니다.")
+            raise ValueError("keywords_context_chars/keywords_min/keywords_max는 1 이상이어야 합니다.")
         return v
 
-    @field_validator("key_max_regens")
+    @field_validator("keywords_max_links")
     @classmethod
-    def _non_negative_int(cls, v: int) -> int:
+    def _non_negative_links(cls, v: int) -> int:
         if v < 0:
-            raise ValueError("key_max_regens는 0 이상이어야 합니다.")
+            raise ValueError("keywords_max_links는 0 이상이어야 합니다.")
+        return v
+
+    @field_validator("keywords_max")
+    @classmethod
+    def _max_ge_min(cls, v: int, info) -> int:
+        min_v = info.data.get("keywords_min")
+        if min_v is not None and v < min_v:
+            raise ValueError("keywords_max는 keywords_min 이상이어야 합니다.")
         return v
 
     @field_validator("exclude_folders", mode="before")

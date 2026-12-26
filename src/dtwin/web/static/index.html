@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital Twin · 연상 탐색</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#ffffff; --text:#1b1f24; --muted:#6a737d; --line:#e2e6ea;
+  --accent:#2563eb; --accent-soft:#dbeafe; --explore:#d97706; --explore-soft:#fef3c7;
+  --conv:#16a34a; --conv-soft:#dcfce7; --bad:#dc2626; --bad-soft:#fee2e2; --warn-soft:#fff7e0;
+  --shadow:0 1px 3px rgba(0,0,0,.08);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1317; --card:#171c22; --text:#e6e9ed; --muted:#8b96a3; --line:#2a323b;
+    --accent:#60a5fa; --accent-soft:#1e3a5f; --explore:#fbbf24; --explore-soft:#3d2f0b;
+    --conv:#4ade80; --conv-soft:#12301c; --bad:#f87171; --bad-soft:#3b1717; --warn-soft:#3a3010;
+    --shadow:none;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+header{padding:18px 24px 8px;max-width:1100px;margin:0 auto}
+h1{font-size:21px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 12px}
+main{max-width:1100px;margin:0 auto;padding:0 24px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:14px 0;box-shadow:var(--shadow)}
+.badges{display:flex;flex-wrap:wrap;gap:6px}
+.badge,.chip{display:inline-block;font-size:12px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted)}
+.badge.ok{color:var(--conv);border-color:var(--conv)} .badge.no{color:var(--bad);border-color:var(--bad)}
+.chip{color:var(--text);background:var(--bg)}
+.banner{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;background:var(--warn-soft);border:1px solid var(--explore)}
+.banner.err{background:var(--bad-soft);border-color:var(--bad)}
+label.f{display:block;font-weight:600;margin:12px 0 4px;font-size:14px}
+textarea,input[type=number],input[type=text]{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;resize:vertical}
+textarea:focus,input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.opts{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:14px}
+.opts input[type=number]{width:72px}
+.opts small{color:var(--muted)}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 14px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:10px 22px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.bar>div{height:100%;background:var(--accent);transition:width .3s}
+.bar.ind>div{width:35%!important;animation:slide 1.2s infinite ease-in-out}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:4px}
+.badge-weak{color:var(--explore);border-color:var(--explore)}
+.badge-fallback{color:var(--bad);border-color:var(--bad)}
+.sent-item{padding:10px 0;border-bottom:1px solid var(--line)}
+.sent-item:last-child{border-bottom:none}
+.sent-rank{font-weight:700;color:var(--muted);margin-right:6px}
+.sent-text{display:inline}
+.sent-badges{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.group-sep{border:none;border-top:1px dashed var(--line);margin:10px 0}
+.path-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px;font-size:12px}
+.path-chip{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.path-chip:hover{text-decoration:underline}
+.path-arrow{color:var(--muted)}
+details.tree{margin-top:8px}
+details.tree summary{cursor:pointer;font-weight:600}
+ul.tree-list{list-style:none;padding-left:18px;margin:4px 0}
+ul.tree-list li{margin:3px 0}
+.tree-edge{color:var(--muted);font-size:12px}
+.muted{color:var(--muted)} .small{font-size:13px}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔭 Digital Twin · 연상 탐색</h1>
+  <div class="badges" id="badges"></div>
+  <div id="banners"></div>
+</header>
+<main>
+  <section class="card" id="input-card">
+    <label class="f" for="input-keywords">입력 키워드 <span class="muted small">(쉼표로 구분, 1~5개)</span></label>
+    <input type="text" id="input-keywords" placeholder="예) PID, 안정성">
+    <div class="chips" id="input-chips"></div>
+
+    <label class="f" for="output-keywords">아웃풋 키워드 <span class="muted small">(쉼표로 구분, 1~5개)</span></label>
+    <input type="text" id="output-keywords" placeholder="예) 새로운 제품 아이디어">
+    <div class="chips" id="output-chips"></div>
+
+    <div class="opts">
+      <label>시작 노트 수 <input type="number" id="n0" min="1" max="4" value="2"></label>
+      <label>분기 수(r) <input type="number" id="r" min="2" max="4" value="3"></label>
+      <label>깊이(n) <input type="number" id="depth" min="2" max="5" value="4"></label>
+      <label><input type="checkbox" id="use-judge" checked> LLM 판단 사용</label>
+    </div>
+    <div class="small" id="estimate-line" style="margin-top:10px">&nbsp;</div>
+    <div class="actions">
+      <button class="primary" id="run">탐색 시작</button>
+      <span class="muted small">Ctrl + Enter로도 실행할 수 있습니다.</span>
+    </div>
+  </section>
+
+  <section class="card" id="progress" hidden>
+    <div id="progress-stage" class="small" style="margin-bottom:8px">준비 중…</div>
+    <div class="bar ind" id="progress-bar"><div style="width:0%"></div></div>
+    <div class="actions"><button id="cancel">취소</button></div>
+  </section>
+
+  <div id="error" class="banner err" hidden></div>
+  <section id="result" hidden></section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+/* ------- 작은 DOM 헬퍼: 모든 텍스트는 textContent로만 넣는다 (XSS 방지) ------- */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") e.setAttribute("style", v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+
+async function api(url, opts) {
+  let r;
+  try { r = await fetch(url, opts); }
+  catch (e) { throw new Error("서버에 연결할 수 없습니다. 터미널에서 서버가 실행 중인지 확인하세요."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) { /* 본문 없음 */ }
+  if (!r.ok) {
+    let msg = body && body.detail;
+    if (Array.isArray(msg)) msg = msg.map((m) => m.msg || m).join("; ");
+    throw new Error(msg || `요청 실패 (HTTP ${r.status})`);
+  }
+  return body;
+}
+
+/* ------- 상태 배지 ------- */
+async function loadStatus() {
+  const badges = $("badges"), banners = $("banners");
+  badges.replaceChildren(); banners.replaceChildren();
+  let s;
+  try { s = await api("/api/status"); }
+  catch (e) { banners.append(h("div", { class: "banner err", text: e.message })); return; }
+  badges.append(
+    h("span", { class: "badge " + (s.index_ready ? "ok" : "no"), text: s.index_ready ? `노트 ${s.n_notes} · 청크 ${s.n_chunks}` : "인덱스 없음" }),
+    h("span", { class: "badge " + (s.ollama_ok ? "ok" : "no"), text: s.ollama_ok ? "Ollama 연결됨" : "Ollama 문제" }),
+  );
+  if (s.embed_model) badges.append(h("span", { class: "badge", text: `임베딩 ${s.embed_model}` }), h("span", { class: "badge", text: `LLM ${s.llm_model}` }));
+  if (s.vault_name) badges.append(h("span", { class: "badge", text: `볼트 ${s.vault_name}` }));
+  if (!s.index_ready) banners.append(h("div", { class: "banner err", text: (s.message || "인덱스가 없습니다.") + "  →  터미널에서 `python -m dtwin.cli index` 를 실행하세요." }));
+  if (!s.ollama_ok) banners.append(h("div", { class: "banner", text: s.ollama_message || "Ollama를 확인하세요." }));
+  if (s.defaults) {
+    if (s.defaults.n0) $("n0").value = s.defaults.n0;
+    if (s.defaults.r) $("r").value = s.defaults.r;
+    if (s.defaults.depth) $("depth").value = s.defaults.depth;
+  }
+}
+
+/* ------- 키워드 입력 ------- */
+function parseKeywords(raw) {
+  const seen = new Set(); const out = [];
+  for (const part of (raw || "").split(",")) {
+    const s = part.trim();
+    if (!s) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(s);
+  }
+  return out;
+}
+function renderChips(containerId, raw) {
+  const box = $(containerId);
+  box.replaceChildren(...parseKeywords(raw).map((k) => h("span", { class: "chip", text: k })));
+}
+
+let estimateTimer = null;
+function currentRequestBody() {
+  return {
+    input_keywords: parseKeywords($("input-keywords").value),
+    output_keywords: parseKeywords($("output-keywords").value),
+    n0: Number($("n0").value) || 2, r: Number($("r").value) || 3, depth: Number($("depth").value) || 4,
+    use_judge: $("use-judge").checked,
+  };
+}
+async function updateEstimate() {
+  const line = $("estimate-line");
+  const body = currentRequestBody();
+  if (!body.input_keywords.length || !body.output_keywords.length) {
+    line.textContent = "입력/아웃풋 키워드를 채워 주세요."; $("run").disabled = true; return;
+  }
+  try {
+    const est = await api("/api/estimate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const minutes = Math.max(1, Math.round(est.estimated_seconds / 60));
+    line.textContent = `예상 최종 문장 ${est.n_leaves}개 · 대략 ${minutes}분`;
+    $("run").disabled = false;
+  } catch (e) {
+    line.textContent = e.message; $("run").disabled = true;
+  }
+}
+function scheduleEstimate() {
+  clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(updateEstimate, 400);
+}
+["input-keywords", "output-keywords"].forEach((id) => {
+  $(id).addEventListener("input", () => { renderChips(id === "input-keywords" ? "input-chips" : "output-chips", $(id).value); scheduleEstimate(); });
+});
+["n0", "r", "depth", "use-judge"].forEach((id) => $(id).addEventListener("change", scheduleEstimate));
+
+/* ------- 실행 / 진행 / 취소 ------- */
+let polling = null, currentJob = null;
+function setBusy(b) { $("run").disabled = b; $("run").textContent = b ? "탐색 중…" : "탐색 시작"; }
+function showError(msg) { const e = $("error"); e.textContent = msg; e.hidden = !msg; }
+function stopPolling() { if (polling) { clearInterval(polling); polling = null; } }
+
+async function run() {
+  if ($("run").disabled) return;
+  showError(""); $("result").hidden = true;
+  const body = currentRequestBody();
+  if (!body.input_keywords.length) return showError("입력 키워드를 입력해 주세요.");
+  if (!body.output_keywords.length) return showError("아웃풋 키워드를 입력해 주세요.");
+  setBusy(true); $("progress").hidden = false; setProgress({ stage: "작업 등록 중", done: 0, total: 0 });
+  try {
+    const { job_id } = await api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    currentJob = job_id;
+    stopPolling();
+    polling = setInterval(() => poll(job_id), 1000);
+    poll(job_id);
+  } catch (e) { finish(e.message); }
+}
+
+async function cancelCurrent() {
+  if (!currentJob) return;
+  try { await api(`/api/jobs/${currentJob}/cancel`, { method: "POST" }); } catch (e) { /* 무시 */ }
+}
+
+function setProgress(p) {
+  $("progress-stage").textContent = p.stage + (p.total ? ` (${p.done}/${p.total})` : "");
+  const bar = $("progress-bar");
+  bar.classList.toggle("ind", !p.total);
+  bar.firstElementChild.style.width = p.total ? `${Math.round(100 * p.done / p.total)}%` : "0%";
+}
+function finish(err) { stopPolling(); setBusy(false); $("progress").hidden = true; showError(err || ""); }
+
+async function poll(id) {
+  try {
+    const j = await api(`/api/jobs/${id}`);
+    if (id !== currentJob) return;
+    if (j.status === "done") { finish(""); render(j.result, id); }
+    else if (j.status === "error") finish(j.error || "알 수 없는 오류");
+    else if (j.status === "cancelled") finish("취소되었습니다.");
+    else setProgress(j.progress);
+  } catch (e) { finish(e.message); }
+}
+
+/* ------- 결과 렌더링 ------- */
+function pathChips(path) {
+  const box = h("div", { class: "path-chips" });
+  path.forEach((p, i) => {
+    if (i > 0) box.append(h("span", { class: "path-arrow", text: "→" }));
+    box.append(p.obsidian_uri
+      ? h("a", { class: "path-chip", href: p.obsidian_uri, text: p.title })
+      : h("span", { class: "path-chip", text: p.title }));
+  });
+  return box;
+}
+
+function renderSentences(sentences) {
+  const box = h("div", {});
+  let prevGroup = null;
+  sentences.forEach((s) => {
+    const gp = JSON.stringify(s.group_path.slice(0, -1));
+    if (prevGroup !== null && gp !== prevGroup) box.append(h("hr", { class: "group-sep" }));
+    prevGroup = gp;
+    const badges = [];
+    if (s.labels.fallback) badges.push(h("span", { class: "badge badge-fallback", text: "폴백" }));
+    if (s.labels.weak_bridges) badges.push(h("span", { class: "badge badge-weak", text: `약한 다리 ${s.labels.weak_bridges}` }));
+    box.append(h("div", { class: "sent-item" },
+      h("span", { class: "sent-rank", text: `${s.rank}.` }),
+      h("span", { class: "sent-text", text: s.text }),
+      badges.length ? h("span", { class: "sent-badges" }, badges) : null,
+      pathChips(s.path)));
+  });
+  return box;
+}
+
+function buildTreeList(nodes) {
+  const byParent = new Map();
+  nodes.forEach((n) => { const k = n.parent_id; if (!byParent.has(k)) byParent.set(k, []); byParent.get(k).push(n); });
+  function li(n) {
+    const kids = byParent.get(n.id) || [];
+    const label = n.parent_id === null
+      ? h("span", { text: n.title })
+      : h("span", {},
+          h("span", { class: "tree-edge", text: `└─(${n.bridge_term})→ ` }),
+          n.obsidian_uri ? h("a", { href: n.obsidian_uri, text: n.title }) : h("span", { text: n.title }),
+          h("span", { class: "tree-edge", text: ` [판단 ${n.judge_score ?? "-"}/임베딩 ${n.embed_score.toFixed(2)}]` }));
+    return h("li", {}, label, kids.length ? h("ul", { class: "tree-list" }, kids.map(li)) : null);
+  }
+  const roots = byParent.get(null) || [];
+  return h("ul", { class: "tree-list" }, roots.map(li));
+}
+
+function render(r, jobId) {
+  const root = $("result");
+  root.replaceChildren();
+
+  const chips = [
+    `입력: ${r.input_keywords.join(", ")}`, `아웃풋: ${r.output_keywords.join(", ")}`,
+    `N0=${r.params.n0}, r=${r.params.r}, depth=${r.params.depth}`,
+    `문장 ${r.stats.leaves}개`, `${r.stats.elapsed_sec}초`,
+    `LLM 호출 ${r.stats.llm_calls} · 캐시 적중 ${r.stats.cache_hits} · 폴백 ${r.stats.fallbacks}`,
+  ];
+  root.append(h("section", { class: "card" },
+    h("h2", { text: "요약" }),
+    h("div", { class: "chips" }, chips.map((c) => h("span", { class: "chip", text: c })))));
+
+  if (r.warnings && r.warnings.length) {
+    root.append(h("section", { class: "card" }, h("h2", { text: "경고" }),
+      r.warnings.map((w) => h("div", { class: "banner", text: w }))));
+  }
+
+  root.append(h("section", { class: "card" }, h("h2", { text: "정렬된 문장" }), renderSentences(r.sentences)));
+
+  root.append(h("section", { class: "card" },
+    h("details", { class: "tree" }, h("summary", { text: "트리 보기" }), buildTreeList(r.nodes))));
+
+  const saved = h("span", { class: "muted small" });
+  const saveBtn = h("button", { text: "리포트 저장", onclick: async () => {
+    saveBtn.disabled = true; saved.textContent = "저장 중…";
+    try { const o = await api(`/api/jobs/${jobId}/save`, { method: "POST" }); saved.textContent = "저장됨: " + o.path; }
+    catch (e) { saved.textContent = e.message; } finally { saveBtn.disabled = false; }
+  } });
+  root.append(h("div", { class: "actions" }, saveBtn, saved));
+  root.hidden = false;
+  root.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("run").addEventListener("click", run);
+$("cancel").addEventListener("click", cancelCurrent);
+["input-keywords", "output-keywords"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } }));
+window.addEventListener("beforeunload", stopPolling);
+loadStatus();
+updateEstimate();
+</script>
+</body>
+</html>

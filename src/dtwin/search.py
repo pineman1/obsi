@@ -1,8 +1,9 @@
 """인덱스에서 코사인 유사도 top-k 청크를 찾는다 (벡터가 정규화되어 있으므로 내적 = 코사인)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -37,6 +38,17 @@ class Hit:
         return self.chunk["text"]
 
 
+@dataclass
+class NoteHit:
+    note_path: str
+    title: str
+    top_folder: Optional[str]
+    slot_folder: Optional[str]
+    score: float
+    chunk_ids: list[str]
+    excerpt: str
+
+
 class Searcher:
     def __init__(self, index_dir: Path, embedder: Embedder, center: bool = False) -> None:
         try:
@@ -58,6 +70,7 @@ class Searcher:
         self._vectors = (
             center_vectors(self.vectors, self.mean) if self.center else self.vectors
         )
+        self._embed_cache: dict[str, np.ndarray] = {}
 
     def embed_query(self, query: str) -> np.ndarray:
         """질문을 인덱스와 같은 공간(centering 포함)의 단위벡터로 만든다."""
@@ -69,6 +82,15 @@ class Searcher:
         if self.center:
             q = center_vectors(q[None, :], self.mean)[0]
         return q
+
+    def embed_text(self, text: str) -> np.ndarray:
+        """embed_query와 동일하지만 같은 문자열은 메모리에 캐시해 재계산하지 않는다."""
+        cached = self._embed_cache.get(text)
+        if cached is not None:
+            return cached
+        vec = self.embed_query(text)
+        self._embed_cache[text] = vec
+        return vec
 
     @property
     def space_vectors(self) -> np.ndarray:
@@ -104,3 +126,60 @@ class Searcher:
             if len(hits) >= k:
                 break
         return hits
+
+    def rank_notes(
+        self,
+        vec: np.ndarray,
+        k: int,
+        exclude: Optional[set[str]] = None,
+        excerpt_chars: int = 600,
+    ) -> list[NoteHit]:
+        """노트 단위 top-k. vec은 이미 같은 공간(centering 반영)의 단위벡터여야 한다.
+
+        노트 점수 = 그 노트 청크 점수의 최댓값. exclude에 있는 노트 경로는 제외한다.
+        점수 내림차순(동점은 경로 사전순)으로 정렬하고, 발췌는 그 벡터와 가까운 청크부터
+        excerpt_chars까지 이어붙인다 (sieve.stage1_candidates의 발췌 로직과 동일).
+        """
+        if not self.chunks or k <= 0:
+            return []
+        exclude = exclude or set()
+        scores = self._vectors @ vec
+        by_note: dict[str, list[int]] = {}
+        for i, c in enumerate(self.chunks):
+            if c["note_path"] in exclude:
+                continue
+            by_note.setdefault(c["note_path"], []).append(i)
+
+        ranked = sorted(
+            ((float(max(scores[i] for i in idxs)), path) for path, idxs in by_note.items()),
+            key=lambda x: (-x[0], x[1]),
+        )[:k]
+
+        out: list[NoteHit] = []
+        for best, path in ranked:
+            idxs = sorted(by_note[path], key=lambda i: (-scores[i], i))
+            parts: list[str] = []
+            ids: list[str] = []
+            total = 0
+            for i in idxs:
+                c = self.chunks[i]
+                head = " > ".join(c.get("heading_path") or [])
+                piece = (f"[{head}]\n" if head else "") + c["text"]
+                if parts and total + len(piece) > excerpt_chars:
+                    break
+                parts.append(piece[:excerpt_chars])
+                ids.append(c["chunk_id"])
+                total += min(len(piece), excerpt_chars)
+            first = self.chunks[idxs[0]]
+            out.append(
+                NoteHit(
+                    note_path=path,
+                    title=first["title"],
+                    top_folder=first.get("top_folder"),
+                    slot_folder=first.get("slot_folder"),
+                    score=best,
+                    chunk_ids=ids,
+                    excerpt="\n\n".join(parts),
+                )
+            )
+        return out

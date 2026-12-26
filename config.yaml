@@ -18,40 +18,33 @@ use_centering: false       # true면 평균 벡터를 빼고 검색 (geometry-re
 llm_temperature: 0.2
 llm_timeout: 300
 llm_num_ctx: 8192          # Ollama 기본(4096)은 청크 6개를 넣으면 잘릴 수 있음
-# 5단계: 2단계 깔때기 (LLM 채점)
+# LLM 호출 공용 설정 (옛 5단계 sieve에서 쓰던 이름을 그대로 재사용: 재시도/temperature/seed)
 cache_dir: "data/cache"
-sieve_candidates: 50       # 1차 필터로 남길 노트 수
-sieve_context_chars: 1500  # 노트 하나를 채점할 때 LLM에 보여줄 발췌 길이
 sieve_retries: 2           # JSON 형식이 틀렸을 때 재시도 횟수
 sieve_temperature: 0.0
 sieve_seed: 0
-# 6단계: 항해 (Version 2, 목적지 항해)
-nav_max_steps: 5
-nav_w_dir: 1.0             # 나침반(접선 방향 코사인) 가중치
-nav_w_prog: 1.0            # 목표까지 각도 진전도 가중치
-nav_w_sieve: 0.5           # 2차 채점(LLM) 가중치
-nav_lambda0: 0.5           # 초반 탐험 보너스 크기 (0이면 처음부터 탐욕적)
-nav_lambda_mode: "linear"  # linear | exp | none
-nav_lambda_decay: 0.7      # exp 모드의 감쇠율
-nav_domain_level: "slot"   # 탐험 기준: slot(10/12) | top(10)
-nav_step_fraction: 1.0     # 1이면 노트로 점프, 1 미만이면 노트 방향으로 일부만 이동(slerp)
-nav_sample_temperature: 0.0  # 0이면 결정적. 0 초과면 초반엔 확률적으로 선택하고 후반엔 탐욕적으로
-nav_seed: 0
-nav_arrive_angle_deg: 15.0 # 목표까지 이 각도 이내면 도착
-nav_patience: 2            # 수렴 단계에서 진전이 없는 스텝이 연속 이만큼이면 중단
-nav_min_move_deg: 3.0      # 현재 위치에서 이 각도 이내의 노트는 방향이 불안정해 나침반 값 0
-nav_revisit_bonus: 0.5     # 탐험 보너스: 이미 가본 도메인이지만 현재와 다르면 이 값 (7단계 V1 탐험도 공유)
-# 7단계: 항해 (Version 1, 대항해 시대 — 목적지 g 없이 질문 q만으로 시작)
-nav1_explore_ratio: 0.5    # 전체 스텝 중 탐험에 쓰는 비율 (k = round(T*ratio), 최소 1)
-nav1_w_rel: 1.0            # 탐험 점수: 질문 q와의 코사인 가중치
-nav1_w_div: 1.0            # 탐험 점수: 이미 고른 노트들과의 다양성(1 - 최대 코사인) 가중치
-nav1_w_dom: 0.5            # 탐험 점수: 새 도메인 보너스 가중치
-nav1_w_sieve: 0.5          # 탐험 점수: 2차 채점(LLM) 가중치
-nav1_max_angle_deg: 78.0   # 탐험 후보 제약: q와 이 각도 이내만 대상 (대상이 없으면 상위 20%로 완화)
-nav1_goal_mix: 0.5         # 합성 목표 g* = normalize(goal_mix*q + (1-goal_mix)*m), m=탐험 노트 평균
-# 8단계: 출력 생성기 (나침반 기여도 + 핵심 키)
-key_context_chars: 1000    # 핵심 키 생성에 노트 하나당 보여줄 발췌 길이
-key_max_checked: 8         # 의미 지지 판정(LLM)을 받을 최대 문장 수
-key_max_regens: 1          # 문제 문장이 있을 때 재생성을 시도할 최대 횟수
-key_strict: false          # true면 근거 불일치/수치 불일치/인용 없음 문장을 최종 출력에서 제거
 report_dir: "data/reports" # --save로 저장할 마크다운 리포트 폴더
+# 재작성 2/5: 노트 키워드 추출
+keywords_context_chars: 3000  # 키워드 추출에 LLM에 보여줄 노트 본문 길이(앞에서부터)
+keywords_min: 3               # 노트당 최소 키워드 개수 (미달이면 재시도)
+keywords_max: 8                # 노트당 최대 키워드 개수
+keywords_max_links: 3          # 위키링크로 보강할 최대 키워드 개수
+# 재작성 3/5: 키워드 연상 분기 탐색 (walk)
+walk_n0: 2                     # 레벨 0 시작 노트 수
+walk_r: 3                      # 노트마다 만드는 자식(분기) 수
+walk_depth: 4                  # 깊이(라운드 수 n). 잎 개수 상한 = walk_n0 * walk_r^walk_depth
+walk_start_pool: 10            # 레벨 0 후보 풀 크기
+walk_candidates: 5             # 각 분기에서 LLM/임베딩으로 비교할 후보 노트 수
+walk_judge_weight: 0.6         # 최종 점수 = judge_weight*LLM/10 + (1-judge_weight)*임베딩(min-max)
+walk_link_bonus: 0.15          # 분기 키워드 선택 시 kind="링크"에 주는 보너스
+walk_weights_early: [0.7, 0.3, 0.0]   # 초반(u=0) [입력, 노트키워드, 아웃풋] 앵커
+walk_weights_mid: [0.45, 0.45, 0.10]  # 중반(u=0.5) 앵커
+walk_weights_late: [0.10, 0.30, 0.60] # 후반(u=1) 앵커
+walk_merge_duplicate_leaves: false    # true면 같은 마지막 노트를 가진 잎을 하나로 합침
+walk_max_leaves: 300           # walk_n0 * walk_r^walk_depth 상한 (넘으면 실행 전 ValueError)
+walk_seed: 0
+# 재작성 4/5: 문장 생성·다리 확인·계층 정렬
+compose_sentence_max_chars: 140   # 잎 문장 최대 길이
+compose_bridge_min_cos: 0.35      # 다리 확인: 자식 노트 최근접 청크와 e_kw의 코사인이 이 이상이면 "확인됨"
+compose_workers: 1                # 1이면 순차 실행, 그 이상이면 스레드풀 병렬(Ollama 병렬 처리 설정과 맞출 것)
+compose_order_retries: 2          # 계층 정렬 JSON 실패 시 재시도 횟수
